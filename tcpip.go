@@ -6,12 +6,15 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"time"
 
 	gossh "golang.org/x/crypto/ssh"
 )
 
 const (
 	forwardedTCPChannelType = "forwarded-tcpip"
+
+	defaultForwardDrainTimeout = 10 * time.Second
 )
 
 // direct-tcpip data struct as specified in RFC4254, Section 7.2.
@@ -60,6 +63,7 @@ func DirectTCPIPHandler(srv *Server, _ *gossh.ServerConn, newChan gossh.NewChann
 
 	go func() {
 		gossh.DiscardRequests(reqs)
+		_ = dconn.SetWriteDeadline(time.Now().Add(srv.forwardDrainTimeout()))
 		<-uploaded
 		closeBoth()
 	}()
@@ -86,6 +90,13 @@ func DirectTCPIPHandler(srv *Server, _ *gossh.ServerConn, newChan gossh.NewChann
 		wg.Wait()
 		closeBoth()
 	}()
+}
+
+func (srv *Server) forwardDrainTimeout() time.Duration {
+	if srv.ForwardDrainTimeout > 0 {
+		return srv.ForwardDrainTimeout
+	}
+	return defaultForwardDrainTimeout
 }
 
 func halfClose(conn net.Conn) error {
