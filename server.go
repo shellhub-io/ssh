@@ -82,6 +82,11 @@ type Server struct {
 	IdleTimeout      time.Duration // connection timeout when no activity, none if empty
 	MaxTimeout       time.Duration // absolute connection timeout, none if empty
 
+	// ForwardDrainTimeout bounds how long a local port forward whose channel
+	// has closed keeps waiting for its target to take the data still pending,
+	// defaultForwardDrainTimeout if empty.
+	ForwardDrainTimeout time.Duration
+
 	EnableProxyProtocol bool // Enable support for HA Proxy's and NGinx's PROXY protocol
 
 	// ChannelHandlers allow overriding the built-in session handlers or provide

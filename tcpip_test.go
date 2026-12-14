@@ -85,6 +85,10 @@ func TestLocalPortForwardingRespectsCallback(t *testing.T) {
 }
 
 func newTestSessionForwardingTo(t *testing.T, serve func(net.Conn)) (string, *gossh.Client, func()) {
+	return newTestSessionForwardingWith(t, &Server{}, serve)
+}
+
+func newTestSessionForwardingWith(t *testing.T, srv *Server, serve func(net.Conn)) (string, *gossh.Client, func()) {
 	l := newLocalListener()
 
 	go func() {
@@ -96,12 +100,11 @@ func newTestSessionForwardingTo(t *testing.T, serve func(net.Conn)) (string, *go
 		serve(conn)
 	}()
 
-	_, client, cleanup := newTestSession(t, &Server{
-		Handler: func(s Session) {},
-		LocalPortForwardingCallback: func(ctx Context, destinationHost string, destinationPort uint32) bool {
-			return true
-		},
-	}, nil)
+	srv.Handler = func(s Session) {}
+	srv.LocalPortForwardingCallback = func(ctx Context, destinationHost string, destinationPort uint32) bool {
+		return true
+	}
+	_, client, cleanup := newTestSession(t, srv, nil)
 
 	return l.Addr().String(), client, func() {
 		cleanup()
@@ -259,5 +262,36 @@ func TestLocalPortForwardingDeliversTheWholeUploadWhenTheClientClosesRightAfterI
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the target never read the upload to EOF")
+	}
+}
+
+func TestLocalPortForwardingReleasesATargetThatStopsReadingWhenTheClientCloses(t *testing.T) {
+	released := make(chan struct{})
+	t.Cleanup(func() { close(released) })
+
+	addr, client, cleanup := newTestSessionForwardingWith(t, &Server{ForwardDrainTimeout: 100 * time.Millisecond}, func(conn net.Conn) {
+		<-released
+	})
+	defer cleanup()
+
+	conn, err := client.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	go func() {
+		_, _ = conn.Write(bytes.Repeat([]byte("upload"), 4<<20))
+	}()
+	time.Sleep(500 * time.Millisecond)
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for forwardHandlerRunning() {
+		if time.Now().After(deadline) {
+			t.Fatal("the forward outlived its client while the target stopped reading")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
