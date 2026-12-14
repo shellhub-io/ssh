@@ -60,6 +60,9 @@ func ForwardAgentConnections(l net.Listener, s Session) {
 		go func(conn net.Conn) {
 			defer recoverAndLog("panic forwarding agent connection", nil, nil)
 			defer func() { _ = conn.Close() }()
+			relayed := make(chan struct{})
+			defer close(relayed)
+			go closeOnDisconnect(s.Context(), relayed, conn)
 			channel, reqs, err := sshConn.OpenChannel(agentChannelType, nil)
 			if err != nil {
 				return
@@ -86,5 +89,13 @@ func ForwardAgentConnections(l net.Listener, s Session) {
 			}()
 			wg.Wait()
 		}(conn)
+	}
+}
+
+func closeOnDisconnect(ctx Context, relayed <-chan struct{}, conn net.Conn) {
+	select {
+	case <-ctx.Done():
+		_ = conn.Close()
+	case <-relayed:
 	}
 }
