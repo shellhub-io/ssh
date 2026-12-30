@@ -5,6 +5,7 @@ package ssh
 
 import (
 	"errors"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -42,12 +43,19 @@ func (i *impl) Name() string {
 	return i.name
 }
 
-// Read implements ptyInterface.
+// Read implements ptyInterface. It returns io.EOF once no process has the
+// terminal open and its output is read, which Linux reports as EIO.
 func (i *impl) Read(p []byte) (n int, err error) {
 	if i.Master == nil {
 		return 0, ErrUnsupported
 	}
-	return i.Master.Read(p)
+
+	n, err = i.Master.Read(p)
+	if errors.Is(err, syscall.EIO) {
+		return n, io.EOF
+	}
+
+	return n, err
 }
 
 // Write implements ptyInterface.
